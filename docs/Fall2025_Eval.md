@@ -1,46 +1,51 @@
-<table>
-<tbody>
-<tr>
-<td><p><strong>Item</strong></p></td>
-<td><p>Finding</p></td>
-</tr>
-<tr>
-<td><p>Question</p></td>
-<td><p>What days are the Project Pitches?</p></td>
-</tr>
-<tr>
-<td><p>Expected answer</p></td>
-<td><p>September 10 and September 17, 2025</p></td>
-</tr>
-<tr>
-<td><p>Supporting source</p></td>
-<td><p>Project Timeline.docx</p></td>
-</tr>
-<tr>
-<td><p>Original setting</p></td>
-<td><p><code>top_k=4</code></p></td>
-</tr>
-<tr>
-<td><p>Original result</p></td>
-<td><p>Refused; timeline ranked seventh and wasn’t retrieved</p></td>
-</tr>
-<tr>
-<td><p>Change tested</p></td>
-<td><p>Increased <code>top_k</code> to 8</p></td>
-</tr>
-<tr>
-<td><p>New result</p></td>
-<td><p>Correct dates, but cited the PDF’s agenda instead of the
-timeline</p></td>
-</tr>
-<tr>
-<td><p>Remaining issue</p></td>
-<td><p>Citation selection</p></td>
-</tr>
-<tr>
-<td><p>Proposed next experiment</p></td>
-<td><p>Strengthen citation instructions in the prompt — <strong>not yet
-verified</strong></p></td>
-</tr>
-</tbody>
-</table>
+# Fall 2025 — Tuning Experiments
+
+Individual retrieval and generation experiments run against the Fall 2025 corpus.
+Each entry documents one change, its outcome, and what to try next.
+
+For full per-question harness results see `EVAL_RESULTS.md`.
+
+---
+
+## Setup
+
+| Field | Value |
+|-------|-------|
+| Test date | |
+| Chat model | |
+| Embedding model | |
+| Files indexed | |
+
+---
+
+## Experiment template
+
+| Field | Value |
+|-------|-------|
+| Question | |
+| Expected answer | |
+| Supporting source | |
+| Setting tested | |
+| Result | |
+| **Supporting passage retrieved** | Pass / Fail |
+| **Answer correct** | Pass / Fail |
+| **Citation supports answer** | Pass / Fail |
+| Remaining issue | |
+| Proposed next experiment | |
+
+---
+
+## Experiment 1
+
+| Field | Value |
+|-------|-------|
+| Question | What days are the Project Pitches? |
+| Expected answer | September 10 and September 17, 2025 |
+| Supporting source | Project Timeline.docx |
+| Setting tested | `top_k=4` (baseline) → `top_k=8` |
+| Result | Baseline: refused — timeline ranked 7th, not retrieved. At `top_k=8`: correct dates returned, but citation pointed to the PDF agenda instead of the timeline doc. |
+| **Supporting passage retrieved** | Pass |
+| **Answer correct** | Pass |
+| **Citation supports answer** | Fail |
+| Remaining issue | Citation selection |
+| Proposed next experiment | Strengthen citation instructions in the system prompt — **not yet verified** |
