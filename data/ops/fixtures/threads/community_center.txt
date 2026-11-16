@@ -1,0 +1,20 @@
+# Outreach — Community center request
+
+Date: 2026-10-20
+Team: Outreach
+Present: Chris Okonkwo
+
+From: Jordan Lee <jordan@example-community-org.test>
+Subject: Request for a short campus AI demo
+
+Hello Chris,
+Could the AI & ML Club visit our community center for a 20-minute demo in October?
+I have not heard back yet.
+
+Commitment:
+Contact: Jordan Lee
+Owner: Chris Okonkwo
+Expected response: Whether the club can do a 20-minute community-center demo
+Next action: Reply to Jordan Lee about the community-center demo
+Due: 2026-11-02
+Waiting on: our reply

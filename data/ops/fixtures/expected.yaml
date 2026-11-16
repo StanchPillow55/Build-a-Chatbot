@@ -1,0 +1,18 @@
+# Invariants for the live extraction smoke test. The checker looks at validated
+# proposals, not at prose similarity. A model may phrase titles differently;
+# these rules are the ones that must still hold after evidence validation.
+meetings:
+  academic_w1.md:
+    - kind: task_create
+      owner_null: true
+      deadline_null: true
+    - kind: decision
+      rationale_required: true
+  academic_w2.md:
+    - kind: task_update
+      owner: Maya Chen
+      has_deadline: true
+      blocker: true
+  academic_w3.md:
+    - kind: task_update
+      status_in: ["in_progress", "complete"]

@@ -35,6 +35,10 @@ OPENAI_EMBEDDING_MODEL: str = os.getenv(
     "OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"
 )
 
+# Optional OpenAI-compatible base URL (for example local Ollama). The SDK also
+# reads OPENAI_BASE_URL from the environment. Empty uses the SDK default host.
+OPENAI_BASE_URL: str = os.getenv("OPENAI_BASE_URL", "")
+
 # ---------------------------------------------------------------------------
 # Vector store (Chroma)
 # ---------------------------------------------------------------------------
@@ -43,8 +47,13 @@ OPENAI_EMBEDDING_MODEL: str = os.getenv(
 # and `python -m src.ingest` regenerates it from the authoritative corpus.
 INDEX_DIR: Path = PROJECT_ROOT / "index"
 
-# Single MVP collection name.
+# Document collection. Ingestion drops and recreates ONLY this collection.
+# The operational collection below must survive a document rebuild.
 COLLECTION_NAME: str = "aiml_club_mvp"
+
+# Operational chunks (approved records only). Retrieval aid, not the system of
+# record. SQLite remains authoritative for status, owner, deadline, and counts.
+OPS_COLLECTION_NAME: str = "aiml_ops"
 
 # ---------------------------------------------------------------------------
 # Corpus locations
@@ -55,6 +64,32 @@ DEFAULT_INPUT_DIR: Path = PROJECT_ROOT / "data" / "raw"
 
 # Committed smoke-test corpus for `--input-dir data/sample`.
 SAMPLE_INPUT_DIR: Path = PROJECT_ROOT / "data" / "sample"
+
+# ---------------------------------------------------------------------------
+# Operational system of record (SQLite). Gitignored DB; committed fixtures.
+# ---------------------------------------------------------------------------
+
+OPS_DIR: Path = PROJECT_ROOT / "data" / "ops"
+OPS_DB_PATH: Path = Path(
+    os.getenv("OPS_DB_PATH", "") or (OPS_DIR / "club.sqlite")
+)
+OPS_FIXTURES_DIR: Path = OPS_DIR / "fixtures"
+OPS_UPLOAD_DIR: Path = OPS_DIR / "uploads"
+
+# Local model used for meeting JSON extraction. Not a paid provider.
+# `python -m src.ops.extract_smoke` falls back through installed Ollama tags.
+OPS_EXTRACT_MODEL: str = os.getenv(
+    "OPS_EXTRACT_MODEL", "qwen2.5:7b-instruct-q4_K_M"
+)
+
+# Live Google/GitHub/website adapters stay off unless this is explicitly set.
+# The app uses in-process mocks through the same interface either way.
+INTEGRATIONS_ENABLED: bool = os.getenv("INTEGRATIONS_ENABLED", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 
 # ---------------------------------------------------------------------------
 # Chunking

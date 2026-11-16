@@ -1,0 +1,7 @@
+Avery Quinn
+Email: avery.quinn@example.edu
+
+Fictional resume for the Academic Workshop Aide search.
+Coursework: introduction to Python.
+Availability: Tuesday evenings.
+This file is invented demo data.

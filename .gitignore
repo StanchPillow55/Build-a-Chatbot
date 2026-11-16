@@ -4,6 +4,13 @@
 # Derived data (regenerable Chroma index)
 index/
 
+# Operational system of record and uploads. Fixtures under data/ops/fixtures
+# are committed fictional data. The sqlite file is regenerable.
+data/ops/club.sqlite
+data/ops/club.sqlite-*
+data/ops/uploads/
+data/ops/smoke_output/
+
 # Python
 __pycache__/
 *.pyc

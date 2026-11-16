@@ -1,0 +1,7 @@
+Blake Moreno
+Email: blake.moreno@example.edu
+
+Fictional resume for the Academic Workshop Aide search.
+Coursework: statistics.
+Availability: Thursday afternoons.
+This file is invented demo data.
