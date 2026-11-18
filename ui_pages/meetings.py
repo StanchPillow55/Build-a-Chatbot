@@ -26,6 +26,17 @@ st.title("Meetings")
 st.caption("Extractions stay proposals until a named reviewer approves them.")
 
 conn = database()
+notice = st.session_state.pop("meeting_notice", None)
+if notice:
+    st.success(notice)
+
+
+def _refresh(message: str, meeting_id: str | None = None) -> None:
+    st.session_state["meeting_notice"] = message
+    if meeting_id:
+        st.session_state["selected_meeting"] = meeting_id
+    conn.close()
+    st.rerun()
 try:
     meetings = list_meetings(conn, role())
 except Exception as exc:
@@ -54,7 +65,7 @@ if submitted:
             )
         result = run("Importing upload...", _upload)
         if result:
-            st.success(f"Imported {result[0]['title']}. Created new row: {result[1]}.")
+            _refresh(f"Imported {result[0]['title']}. Created new row: {result[1]}.", result[0]["id"])
     elif fixture != "(none)":
         path = config.OPS_FIXTURES_DIR / "meetings" / fixture
         result = run(
@@ -65,7 +76,7 @@ if submitted:
             ),
         )
         if result:
-            st.success(f"{'Created' if result[1] else 'Already had'} {result[0]['title']}.")
+            _refresh(f"{'Created' if result[1] else 'Already had'} {result[0]['title']}.", result[0]["id"])
     elif pasted.strip():
         result = run(
             "Importing pasted notes...",
@@ -75,7 +86,7 @@ if submitted:
             ),
         )
         if result:
-            st.success(f"{'Created' if result[1] else 'Already had'} {result[0]['title']}.")
+            _refresh(f"{'Created' if result[1] else 'Already had'} {result[0]['title']}.", result[0]["id"])
     else:
         st.warning("Add notes, a file, or a fixture. Nothing was imported.")
 
@@ -90,12 +101,16 @@ if not meetings:
     conn.close()
     st.stop()
 
+meeting_ids = [meeting["id"] for meeting in meetings]
+if st.session_state.get("selected_meeting") not in meeting_ids:
+    st.session_state.pop("selected_meeting", None)
 choice = st.selectbox(
     "Meeting",
-    options=[meeting["id"] for meeting in meetings],
+    options=meeting_ids,
     format_func=lambda meeting_id: next(
         f"{meeting['meeting_date'] or 'undated'} — {meeting['title']}" for meeting in meetings if meeting["id"] == meeting_id
     ),
+    key="selected_meeting",
 )
 meeting = get_meeting(conn, choice, role())
 st.markdown(f"**Source:** {meeting.get('source_filename') or 'pasted'} · team id `{meeting['team_id']}`")
@@ -115,7 +130,7 @@ if st.button("Extract proposals"):
         return extract_meeting(conn, meeting["id"], provider, reviewer(), role())
     summary = run("Extracting...", _extract)
     if summary:
-        st.success(f"Stored {summary['inserted']} proposals. Skipped {summary['skipped_duplicates']} duplicates. Nothing was approved.")
+        _refresh(f"Stored {summary['inserted']} proposals. Skipped {summary['skipped_duplicates']} duplicates. Nothing was approved.")
 
 if st.button("Approve source-supported items"):
     summary = run(
@@ -125,7 +140,7 @@ if st.button("Approve source-supported items"):
         ),
     )
     if summary:
-        st.success(f"Approved {len(summary['approved'])}. Skipped {len(summary['skipped'])} that need a match or a fix.")
+        _refresh(f"Approved {len(summary['approved'])}. Skipped {len(summary['skipped'])} that need a match or a fix.")
 
 proposals = list_proposals(conn, role(), meeting_id=meeting["id"])
 if not proposals:
@@ -181,7 +196,7 @@ else:
                 ),
             )
             if result:
-                st.success(f"Approved as {result['entity_type']} {result['entity_id']}.")
+                _refresh(f"Approved as {result['entity_type']} {result['entity_id']}.")
         if cols[1].button("Reject", key=f"reject-{proposal['id']}"):
             if st.session_state.get(f"reject-confirm-{proposal['id']}"):
                 result = run(
@@ -192,7 +207,7 @@ else:
                     ),
                 )
                 if result:
-                    st.success("Rejected. It will not be treated as a fact.")
+                    _refresh("Rejected. It will not be treated as a fact.")
             else:
                 st.warning("Check the confirmation box, then reject again. Nothing was changed.")
         st.checkbox("I confirm this rejection", key=f"reject-confirm-{proposal['id']}")
@@ -207,7 +222,7 @@ else:
                     ),
                 )
                 if result:
-                    st.success("Retargeted. Still not approved.")
+                    _refresh("Retargeted. Still not approved.")
         with st.form(f"edit-{proposal['id']}"):
             new_title = st.text_input("Edited title", value=payload.get("title") or "")
             new_owner = st.text_input("Edited owner", value=payload.get("owner") or "")
@@ -229,7 +244,7 @@ else:
                     ),
                 )
                 if result:
-                    st.success("Edit saved as manual support. It is still not approved.")
+                    _refresh("Edit saved as manual support. It is still not approved.")
         with st.form(f"split-{proposal['id']}"):
             left = st.text_input("Split title A", key=f"split-a-{proposal['id']}")
             right = st.text_input("Split title B", key=f"split-b-{proposal['id']}")
@@ -242,5 +257,5 @@ else:
                 ),
             )
             if result:
-                st.success(f"Split into {', '.join(result['task_ids'])}.")
+                _refresh(f"Split into {', '.join(result['task_ids'])}.")
 conn.close()

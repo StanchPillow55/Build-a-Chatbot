@@ -27,6 +27,15 @@ st.caption("Reminders are calculated here. Nothing on this page sends email or c
 
 conn = database()
 today = date.today()
+notice = st.session_state.pop("followup_notice", None)
+if notice:
+    st.success(notice)
+
+
+def _refresh(message: str) -> None:
+    st.session_state["followup_notice"] = message
+    conn.close()
+    st.rerun()
 try:
     pending = list_commitments(conn, role(), queue="pending", today=today)
     overdue = list_commitments(conn, role(), queue="overdue", today=today)
@@ -99,7 +108,7 @@ if save:
         ),
     )
     if result:
-        st.success(f"Saved {result['id']}. {result['reminder']}")
+        _refresh(f"Saved {result['id']}. {result['reminder']}")
 
 st.subheader("Example thread")
 if st.button("Import community-center thread"):
@@ -128,18 +137,26 @@ if all_open:
     if st.button("Draft follow-up"):
         draft = run("Drafting...", lambda: draft_followup(conn, selected, MockProvider(), actor=reviewer(), role=role()))
         if draft:
-            st.success("Draft stored for review. It has not been sent.")
-            st.text(draft["body"])
+            _refresh("Draft stored for review. It has not been sent.")
     for draft in detail["drafts"]:
         st.markdown(f"Draft {badge(draft['status'])} via {draft['provider']}", unsafe_allow_html=True)
         st.text(draft["body"])
         if draft["status"] == "pending_review":
             left, right = st.columns(2)
             if left.button("Mark draft reviewed", key=f"ok-{draft['id']}"):
-                run("Reviewing draft...", lambda: review_draft(conn, draft["id"], "approved", actor=reviewer(), role=role()))
-                st.success("Reviewed. Still not sent.")
+                reviewed = run(
+                    "Reviewing draft...",
+                    lambda: review_draft(conn, draft["id"], "approved", actor=reviewer(), role=role()),
+                )
+                if reviewed:
+                    _refresh("Reviewed. Still not sent.")
             if right.button("Discard draft", key=f"no-{draft['id']}"):
-                run("Discarding draft...", lambda: review_draft(conn, draft["id"], "discarded", actor=reviewer(), role=role()))
+                discarded = run(
+                    "Discarding draft...",
+                    lambda: review_draft(conn, draft["id"], "discarded", actor=reviewer(), role=role()),
+                )
+                if discarded:
+                    _refresh("Discarded. Nothing was sent.")
     confirm_cancel = st.checkbox("I confirm cancel")
     left, right = st.columns(2)
     if left.button("Mark follow-up complete"):
@@ -151,7 +168,7 @@ if all_open:
             ),
         )
         if result:
-            st.success("Marked complete. No message was sent.")
+            _refresh("Marked complete. No message was sent.")
     if right.button("Cancel commitment"):
         result = run(
             "Cancelling...",
@@ -161,5 +178,5 @@ if all_open:
             ),
         )
         if result:
-            st.success("Cancelled. No message was sent.")
+            _refresh("Cancelled. No message was sent.")
 conn.close()

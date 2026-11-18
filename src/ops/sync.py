@@ -89,6 +89,18 @@ def render_record(conn: sqlite3.Connection, entity_type: str, entity_id: str) ->
             f"Rationale: {row.get('rationale') or 'not recorded'}"
         )
         return {"text": text, "domain": domain, "title": row["title"]}
+    if entity_type == "artifact":
+        row = one(conn, "SELECT * FROM artifacts WHERE id = ?", (entity_id,))
+        if row is None:
+            return None
+        text = (
+            f"Artifact {row['id']}: {row['title']}\n"
+            f"Kind: {row['kind']}\n"
+            f"Reference: {row.get('ref') or 'not recorded'}\n"
+            f"Note: {row.get('note') or 'not recorded'}\n"
+            f"This is a local record. No external document was edited."
+        )
+        return {"text": text, "domain": "operations", "title": row["title"]}
     return None
 
 
@@ -219,6 +231,7 @@ def rebuild_ops_from_sqlite(conn: sqlite3.Connection, embedder, chroma_path: Pat
         ("decision", "decisions"),
         ("commitment", "commitments"),
         ("org_document", "org_documents"),
+        ("artifact", "artifacts"),
     ):
         for row in rows(conn, f"SELECT id FROM {table}"):
             rendered = render_record(conn, entity_type, row["id"])

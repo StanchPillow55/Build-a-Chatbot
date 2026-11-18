@@ -9,12 +9,14 @@ import streamlit as st
 from src import config
 from src.ops.chat import answer_club_query
 from src.ops.providers import OpenAICompatibleProvider
+from src.ops.sync import openai_embedder
 from src.ops.ui import badge, database, role
 
 st.title("Chat")
 st.caption(
-    "Document questions use the club index. Status, owner, deadline, and counts "
-    "come from approved records. Pending proposals are not facts."
+    "Document questions use the club index. Narrative questions also search approved "
+    "operational records. Status, owner, deadline, and counts come from SQLite. "
+    "Pending proposals are not facts."
 )
 st.caption(
     f"Chat model: `{config.OPENAI_CHAT_MODEL}` · "
@@ -46,7 +48,13 @@ with st.chat_message("assistant"):
             return provider.complete_text(system, user)
 
         with st.spinner("Looking up documents and approved records..."):
-            result = answer_club_query(conn, query, role(), completer=completer)
+            result = answer_club_query(
+                conn,
+                query,
+                role(),
+                completer=completer,
+                embedder=openai_embedder,
+            )
         error = None
     except Exception as exc:
         result = None

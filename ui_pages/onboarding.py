@@ -7,13 +7,24 @@ import streamlit as st
 from src.ops.adapters import get_adapter
 from src.ops.chat import answer_club_query
 from src.ops.db import rows
-from src.ops.onboarding import complete_onboarding, list_onboardings, refresh_simulated_drive, set_checklist, start_onboarding
+from src.ops.onboarding import complete_onboarding, list_onboardings, person_context, refresh_simulated_drive, set_checklist, start_onboarding
 from src.ops.ui import acting_team, badge, database, reviewer, role, run
 
 st.title("Onboarding")
 st.caption("Drive access is a simulated checklist. This page does not change Google Drive.")
 
 conn = database()
+notice = st.session_state.pop("onboarding_notice", None)
+if notice:
+    st.success(notice)
+
+
+def _refresh(message: str) -> None:
+    st.session_state["onboarding_notice"] = message
+    conn.close()
+    st.rerun()
+
+
 try:
     onboardings = list_onboardings(conn, role())
 except Exception as exc:
@@ -38,8 +49,7 @@ if start and person:
         ),
     )
     if result:
-        st.success(f"Onboarding {result['id']} is {result['status']}.")
-        onboardings = list_onboardings(conn, role())
+        _refresh(f"Onboarding {result['id']} is {result['status']}.")
 
 if not onboardings:
     st.info("No onboarding records yet.")
@@ -53,6 +63,25 @@ selected = st.selectbox(
 )
 current = next(item for item in onboardings if item["id"] == selected)
 st.markdown(badge(current["status"]), unsafe_allow_html=True)
+context = person_context(conn, current["person_id"], role())
+st.subheader("Role and assigned work")
+if context["roles"]:
+    for assignment in context["roles"]:
+        ended = assignment.get("ended_on") or "still current"
+        st.markdown(
+            f"**{assignment['role_slug']}** ({assignment.get('semester') or 'semester not recorded'}), "
+            f"started {assignment.get('started_on') or 'not recorded'}, ended {ended}."
+        )
+else:
+    st.info("No role assignment is recorded for this person.")
+if context["tasks"]:
+    for task in context["tasks"]:
+        st.markdown(
+            f"- **{task['title']}** — {task['status'].replace('_', ' ')}, "
+            f"deadline {task.get('deadline') or 'not recorded'}"
+        )
+else:
+    st.info("No assigned task is recorded.")
 for item in current["checklist"]:
     st.markdown(f"**{item['title']}** {badge(item['status'])}", unsafe_allow_html=True)
     if item.get("detail"):
@@ -61,7 +90,7 @@ for item in current["checklist"]:
     if st.button("Update item", key=f"update-{item['id']}"):
         result = run("Updating checklist...", lambda item_id=item["id"], status=new_status: set_checklist(conn, item_id, status, actor=reviewer(), role=role()))
         if result:
-            st.success(f"{item['title']} is {result['status']}.")
+            _refresh(f"{item['title']} is {result['status']}.")
 
 if st.button("Refresh simulated Drive checklist"):
     result = run(
@@ -69,7 +98,7 @@ if st.button("Refresh simulated Drive checklist"):
         lambda: refresh_simulated_drive(conn, current["id"], get_adapter("drive", use_mock=True), actor=reviewer(), role=role()),
     )
     if result:
-        st.success(result["detail"])
+        _refresh(result["detail"])
 
 confirm = st.checkbox("I confirm onboarding is complete")
 if st.button("Complete onboarding"):
@@ -78,7 +107,7 @@ if st.button("Complete onboarding"):
         lambda: complete_onboarding(conn, current["id"], actor=reviewer(), role=role(), confirmed=confirm),
     )
     if result:
-        st.success("Onboarding is complete.")
+        _refresh("Onboarding is complete.")
 
 st.subheader("Ask about this officer's role")
 st.caption("The question is read against approved records. It does not change the checklist.")

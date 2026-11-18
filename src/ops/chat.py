@@ -18,7 +18,7 @@ from src.ops.onboarding import person_context
 from src.ops.org import list_documents
 from src.ops.permissions import can, normalize_role
 from src.ops.tasks import list_tasks
-from src.ops.util import content_tokens, public_error
+from src.ops.util import content_tokens, loads, public_error
 from src.rag import _INSUFFICIENT_MARKER, _parse_labels, _resolve_sources
 from src.schema import RetrievedChunk
 
@@ -28,11 +28,15 @@ _RECRUITMENT = re.compile(
 )
 _RANKING = re.compile(r"\b(rank|ranking|reject all|fire|promote|score the officers)\b", re.I)
 _EXACT = re.compile(
-    r"\b(status|who owns|owners?|assignees?|deadlines?|due dates?|how many|counts?|blocked|blockers?|overdue|commitments?|follow-ups?|follow ups?)\b",
+    r"\b(status|who owns|owners?|assignees?|deadlines?|due dates?|how many|counts?|blocked|blockers?|overdue|commitments?|follow-ups?|follow ups?|artifacts?|parents?|subtasks?|child tasks?|depends on|depend on|dependenc(?:y|ies)|history|audit|evidence|timeline)\b",
     re.I,
 )
 _KNOWLEDGE = re.compile(
     r"(what changed|difference between|last semester|next officer|handoff|role description|responsibilit|polic|decision|why did|why the|why was|why is the)",
+    re.I,
+)
+_ONBOARDING = re.compile(
+    r"\b(onboarding|checklist|orientation|assigned work|policy acknowledgment)\b",
     re.I,
 )
 _GENERIC = {"task", "tasks", "open", "pending", "commitment", "commitments", "workshop"}
@@ -87,7 +91,25 @@ def answer_club_query(
         return _answer_recruitment(conn, query)
     if onboarding_person_id:
         return _answer_onboarding(conn, query, role, onboarding_person_id)
-    if _EXACT.search(query or ""):
+    if _ONBOARDING.search(query or ""):
+        if not can(role, "operations"):
+            return _denied("Onboarding records are not visible to the public demo role.")
+        named = _named_people(conn, query)
+        if len(named) == 1:
+            return _answer_onboarding(conn, query, role, named[0]["id"])
+        if len(named) > 1:
+            names = ", ".join(person["name"] for person in named)
+            return ClubAnswer(
+                answer=f"More than one person matches that name: {names}. Ask again with one full name.",
+                insufficient_context=True,
+                lanes={"sqlite": [{"type": "person", "id": person["id"]} for person in named]},
+            )
+        return _answer_open_onboarding(conn, role)
+    if _briefing_question(query or ""):
+        if not can(role, "operations"):
+            return _denied("Current task and commitment records are not visible to the public demo role.")
+        return _answer_briefing(conn, role, today)
+    if _EXACT.search(query or "") or _delivery_question(conn, query):
         if not can(role, "operations"):
             return _denied("Current task and commitment records are not visible to the public demo role.")
         return _answer_exact(conn, query, role, today)
@@ -104,6 +126,139 @@ def answer_club_query(
         embedder=embedder,
         chroma_path=chroma_path,
     )
+
+
+def _briefing_question(query: str) -> bool:
+    """A demo briefing asks for status, commitments, responsibilities, and decisions together."""
+    text = query or ""
+    return bool(
+        re.search(r"\b(status|workshop)\b", text, re.I)
+        and re.search(r"\b(commitments?|follow-ups?|follow ups?)\b", text, re.I)
+        and re.search(r"responsibilit", text, re.I)
+        and re.search(r"\bdecisions?\b", text, re.I)
+    )
+
+
+def _answer_briefing(conn, role: str, today: date) -> ClubAnswer:
+    """Answer the four briefing parts from approved rows. Pending proposals stay out."""
+    sections: list[str] = []
+    sources: list[Citation] = []
+    records = []
+
+    def add(record_type: str, record_id: str, name: str, line: str) -> None:
+        label = f"R{len(sources) + 1}"
+        sources.append(
+            Citation(
+                label=label,
+                document_name=name,
+                source=f"record:{record_type}:{record_id}",
+                record_type=record_type,
+                record_id=record_id,
+            )
+        )
+        sections.append(f"{line} [{label}]")
+        records.append({"type": record_type, "id": record_id})
+
+    tasks = [
+        task
+        for task in list_tasks(conn, role)
+        if "workshop" in f"{task['title']} {task.get('description') or ''}".lower()
+    ]
+    if not tasks:
+        sections.append("No approved workshop task is recorded.")
+    for task in tasks[:8]:
+        owner = task.get("assignee_name") or "no owner recorded"
+        deadline = task.get("deadline") or "no deadline recorded"
+        blocker = "yes" if task["blocker"] else "no"
+        add(
+            "task",
+            task["id"],
+            task["title"],
+            (
+                f"{task['title']} is {task['status'].replace('_', ' ')}, "
+                f"owner {owner}, deadline {deadline}, blocker {blocker}."
+            ),
+        )
+    pending = [
+        item
+        for item in rows(conn, "SELECT * FROM commitments WHERE status = 'open' ORDER BY due_date")
+        if not item.get("due_date") or item["due_date"] >= today.isoformat()
+    ]
+    if not pending:
+        sections.append("No pending approved commitment is recorded.")
+    for item in pending:
+        drafts = rows(
+            conn,
+            "SELECT status FROM followup_drafts WHERE commitment_id = ? ORDER BY created_at DESC",
+            (item["id"],),
+        )
+        draft_text = (
+            f" Latest draft status {drafts[0]['status']}. Nothing was sent."
+            if drafts
+            else " No follow-up draft is stored. Nothing was sent."
+        )
+        add(
+            "commitment",
+            item["id"],
+            f"Commitment {item['contact_name']}",
+            (
+                f"{item['contact_name']} is pending"
+                f" (due {item.get('due_date') or 'no due date recorded'},"
+                f" next action {item.get('next_action') or 'not recorded'})."
+                f"{draft_text}"
+            ),
+        )
+    latest_roles: dict[str, dict] = {}
+    for doc in list_documents(conn, role):
+        if doc["status"] != "approved" or doc["doc_type"] != "role":
+            continue
+        current = latest_roles.get(doc["slug"])
+        if current is None or int(doc["version"]) > int(current["version"]):
+            latest_roles[doc["slug"]] = doc
+    if not latest_roles:
+        sections.append("No approved role record is stored.")
+    for doc in list(latest_roles.values())[:4]:
+        add(
+            "org_document",
+            doc["id"],
+            doc["title"],
+            f"{doc['title']} (approved, version {doc['version']}): {doc['body']}",
+        )
+    decisions = rows(conn, "SELECT * FROM decisions ORDER BY created_at")
+    workshop_decisions = [
+        item
+        for item in decisions
+        if "workshop" in f"{item['text']} {item.get('rationale') or ''}".lower()
+    ]
+    chosen = workshop_decisions[:4] or decisions[:4]
+    if not chosen:
+        sections.append("No approved decision is recorded.")
+    for item in chosen:
+        add(
+            "decision",
+            item["id"],
+            "Decision",
+            f"Decision: {item['text']} Rationale: {item.get('rationale') or 'not recorded'}.",
+        )
+    return ClubAnswer(
+        answer=" ".join(sections),
+        sources=sources,
+        insufficient_context=not sources,
+        lanes={"sqlite": records, "documents": [], "ops_index": [], "stale_dropped": 0},
+    )
+
+
+def _delivery_question(conn, query: str) -> bool:
+    """A follow-up delivery question names a commitment. A bare email question does not."""
+    if not re.search(r"\b(sent|send|emailed)\b", query or "", re.I):
+        return False
+    if re.search(r"follow-?ups?|commitments?|drafts?", query, re.I):
+        return True
+    tokens = set(content_tokens(query))
+    for item in rows(conn, "SELECT contact_name FROM commitments"):
+        if tokens & set(content_tokens(item["contact_name"])):
+            return True
+    return False
 
 
 def _answer_exact(conn, query: str, role: str, today: date) -> ClubAnswer:
@@ -125,24 +280,104 @@ def _answer_exact(conn, query: str, role: str, today: date) -> ClubAnswer:
         sections.append(f"{line} [{label}]")
         records.append({"type": record_type, "id": record_id})
 
-    if re.search(r"commitments?|follow-ups?|follow ups?", query, re.I):
-        commitments = rows(conn, "SELECT * FROM commitments WHERE status = 'open' ORDER BY due_date")
-        if re.search(r"overdue", query, re.I):
+    about_commitments = re.search(r"commitments?|follow-ups?|follow ups?", query, re.I)
+    about_artifacts = re.search(r"\bartifacts?\b", query, re.I)
+    about_hierarchy = re.search(
+        r"\b(parents?|subtasks?|child tasks?|depends on|depend on|dependenc(?:y|ies))\b",
+        query,
+        re.I,
+    )
+    about_history = re.search(r"\b(history|audit|evidence|timeline)\b", query, re.I)
+    about_tasks = re.search(r"\b(tasks?|status|who owns|owners?|assignees?|deadlines?|blocked|blockers?)\b", query, re.I)
+    about_sent = re.search(r"\b(sent|send|emailed|email)\b", query, re.I)
+    if about_commitments or about_sent:
+        if about_sent and not about_commitments:
+            commitments = rows(conn, "SELECT * FROM commitments ORDER BY due_date")
+        else:
+            commitments = rows(conn, "SELECT * FROM commitments WHERE status = 'open' ORDER BY due_date")
+        ask_overdue = re.search(r"overdue", query, re.I)
+        ask_pending = re.search(r"pending", query, re.I)
+        if ask_overdue:
             commitments = [item for item in commitments if item.get("due_date") and item["due_date"] < today.isoformat()]
+        elif ask_pending:
+            commitments = [
+                item for item in commitments
+                if not item.get("due_date") or item["due_date"] >= today.isoformat()
+            ]
+        if about_sent:
+            named = [
+                token for token in content_tokens(query)
+                if token not in _GENERIC and token not in {"sent", "send", "emailed", "email", "message", "draft", "follow", "ups"}
+            ]
+            if named:
+                commitments = [
+                    item for item in commitments
+                    if set(named) & set(content_tokens(item["contact_name"]))
+                ]
         if not commitments:
             sections.append("No open approved commitment matches that question.")
         for item in commitments:
+            due = item.get("due_date") or ""
+            if due and due < today.isoformat():
+                state = "overdue"
+            elif ask_pending or due >= today.isoformat() or not due:
+                state = "pending"
+            else:
+                state = "open"
+            drafts = rows(
+                conn,
+                """
+                SELECT id, status FROM followup_drafts
+                WHERE commitment_id = ?
+                ORDER BY created_at DESC
+                """,
+                (item["id"],),
+            )
+            if drafts:
+                draft_text = f" Latest draft status {drafts[0]['status']}. Nothing was sent."
+            else:
+                draft_text = " No follow-up draft is stored. Nothing was sent."
             add(
                 "commitment",
                 item["id"],
                 f"Commitment {item['contact_name']}",
                 (
-                    f"{item['contact_name']} is an open commitment"
+                    f"{item['contact_name']} is {state}"
                     f" (due {item.get('due_date') or 'no due date recorded'},"
                     f" waiting on {item.get('waiting_on') or 'not recorded'},"
                     f" next action {item.get('next_action') or 'not recorded'})."
+                    f"{draft_text}"
                 ),
             )
+    if about_artifacts:
+        artifacts = rows(conn, "SELECT * FROM artifacts ORDER BY title")
+        tokens = [
+            token for token in content_tokens(query)
+            if token not in _GENERIC and token not in {"artifact", "artifacts", "recorded"}
+        ]
+        if tokens:
+            artifacts = [
+                item for item in artifacts
+                if set(tokens) & set(content_tokens(
+                    f"{item['title']} {item.get('ref') or ''} {item.get('note') or ''} {item.get('kind') or ''}"
+                ))
+            ]
+        if not artifacts:
+            sections.append("No approved artifact record matches that question.")
+        for item in artifacts[:8]:
+            add(
+                "artifact",
+                item["id"],
+                item["title"],
+                (
+                    f"{item['title']} is {'an' if str(item['kind'])[:1].lower() in 'aeiou' else 'a'} {item['kind']} artifact record"
+                    f" (reference {item.get('ref') or 'not recorded'}). {item.get('note') or ''}"
+                ),
+            )
+    if about_hierarchy:
+        _answer_hierarchy(conn, role, query, sections, add)
+    if about_history:
+        _answer_history(conn, role, query, sections, add)
     ask_count = re.search(r"how many|count", query, re.I)
     tasks = _matching_tasks(conn, role, query) if not ask_count else list_tasks(conn, role)
     if ask_count:
@@ -156,10 +391,25 @@ def _answer_exact(conn, query: str, role: str, today: date) -> ClubAnswer:
         sections.insert(0, f"{len(tasks)} approved task(s) match.")
     if re.search(r"blocked|blocker", query, re.I):
         tasks = [task for task in tasks if task["blocker"]]
-    if not ask_count and not re.search(r"commitment|follow-up|follow up", query, re.I):
+    if about_artifacts and about_tasks:
+        focus = [
+            token for token in content_tokens(query)
+            if token not in _GENERIC and token not in {"artifact", "artifacts", "recorded"}
+        ]
+        tasks = [
+            task for task in tasks
+            if focus and set(focus) & set(content_tokens(f"{task['title']} {task.get('description') or ''}"))
+        ]
+    elif (about_commitments or about_sent or about_artifacts or about_hierarchy or about_history) and not re.search(
+        r"\b(status|who owns|owners?|assignees?|deadlines?|blocked|blockers?)\b", query, re.I
+    ):
+        tasks = []
+    if not ask_count and not about_commitments and not about_sent and not about_artifacts and not about_hierarchy and not about_history:
         if not tasks:
+            note = _unapproved_title_note(conn, query)
+            answer = note or "No approved operational record matches that status, owner, deadline, or count question."
             return ClubAnswer(
-                answer="No approved operational record matches that status, owner, deadline, or count question.",
+                answer=answer,
                 insufficient_context=True,
                 lanes={"sqlite": [], "documents": [], "ops_index": [], "stale_dropped": 0},
             )
@@ -288,6 +538,34 @@ def _answer_knowledge(conn, query: str, role: str) -> ClubAnswer:
                 note["title"],
                 f"Note, not approved policy: {note['body']}",
             )
+    if re.search(r"\bhandoffs?\b", query, re.I):
+        latest: dict[str, dict] = {}
+        for doc in documents:
+            if doc["status"] != "ai_interpretation":
+                continue
+            current = latest.get(doc["slug"])
+            if current is None or int(doc["version"]) > int(current["version"]):
+                latest[doc["slug"]] = doc
+        for doc in latest.values():
+            blob = set(content_tokens(f"{doc['title']} {doc['body']} {doc.get('role_slug') or ''}"))
+            if not (tokens & blob):
+                continue
+            missing = [
+                task_id
+                for task_id in re.findall(r"task_[0-9a-f]{8,}", doc["body"])
+                if not rows(conn, "SELECT id FROM tasks WHERE id = ?", (task_id,))
+            ]
+            warning = (
+                " Named task ids not in the task table: " + ", ".join(missing) + "."
+                if missing
+                else ""
+            )
+            add(
+                "org_document",
+                doc["id"],
+                doc["title"],
+                f"AI interpretation, not approved policy: {doc['title']}. {doc['body']}{warning}",
+            )
     if not lines:
         return ClubAnswer(answer="No approved organization record answers that.", insufficient_context=True)
     return ClubAnswer(
@@ -303,8 +581,55 @@ def _answer_recruitment(conn, query: str) -> ClubAnswer:
             answer="Applicants are not ranked. A human decision can be read, and that is all.",
             insufficient_context=True,
         )
+    about_election = re.search(r"\belections?\b", query, re.I)
+    about_applicants = re.search(r"\b(resume|applicant|applicants|applied|interview|hiring)\b", query, re.I)
     sources = []
     lines = []
+    if about_election:
+        elections = rows(conn, "SELECT * FROM elections ORDER BY semester, title")
+        tokens = [
+            token for token in content_tokens(query)
+            if token not in {"election", "elections", "record", "records", "stored"}
+        ]
+        if tokens:
+            elections = [
+                item for item in elections
+                if set(tokens) & set(content_tokens(f"{item['title']} {item.get('semester') or ''} {item.get('note') or ''}"))
+            ]
+        if not elections:
+            lines.append("No election record matches that question.")
+        for item in elections:
+            label = f"R{len(sources) + 1}"
+            sources.append(Citation(
+                label, item["title"], f"record:election:{item['id']}",
+                record_type="election", record_id=item["id"],
+            ))
+            lines.append(
+                f"Election record {item['title']} ({item.get('semester') or 'semester not recorded'}), "
+                f"entered by {item['recorded_by']}. {item['note']} [{label}]"
+            )
+            entries = rows(
+                conn,
+                "SELECT * FROM election_entries WHERE election_id = ? ORDER BY candidate_name",
+                (item["id"],),
+            )
+            for entry in entries:
+                entry_label = f"R{len(sources) + 1}"
+                tally = entry.get("recorded_tally")
+                tally_text = "no tally recorded" if tally is None else f"typed tally {tally}"
+                sources.append(Citation(
+                    entry_label,
+                    entry["candidate_name"],
+                    f"record:election_entry:{entry['id']}",
+                    record_type="election_entry",
+                    record_id=entry["id"],
+                ))
+                lines.append(
+                    f"{entry['candidate_name']}: {tally_text}. {entry.get('note') or ''} [{entry_label}]"
+                )
+        lines.append("The tally is a typed local record. It did not decide an election, rank anyone, or send a message.")
+        if not about_applicants:
+            return ClubAnswer(answer=" ".join(lines), sources=sources, lanes={"sqlite": [{"type": "election"}]})
     applicants = rows(conn, "SELECT id, name, completeness, eligibility, scheduling_status FROM applicants ORDER BY name")
     decisions = rows(
         conn,
@@ -324,12 +649,63 @@ def _answer_recruitment(conn, query: str) -> ClubAnswer:
     for decision in decisions:
         label = f"R{len(sources) + 1}"
         sources.append(Citation(label, "Human decision", f"record:recruitment_decision:{decision['id']}", record_type="recruitment_decision", record_id=decision["id"]))
+        reason = (decision.get("rationale") or "").strip()
+        reason_text = f" Recorded reason: {reason}" if reason else ""
         lines.append(
             f"Human decision for {decision['applicant_name']}: {decision['decision']} "
-            f"by {decision['decider']}. [{label}]"
+            f"by {decision['decider']}.{reason_text} [{label}]"
         )
     lines.append("Multiple applicants for one position are ordinary competition. Nothing here was ranked or sent.")
     return ClubAnswer(answer=" ".join(lines), sources=sources, lanes={"sqlite": [{"type": "applicant"}]})
+
+
+def _named_people(conn, query: str) -> list[dict]:
+    """People whose recorded name is contained in the question. Read only."""
+    people = rows(conn, "SELECT id, name FROM people ORDER BY name")
+    qtokens = set(content_tokens(query))
+    full = [
+        person for person in people
+        if content_tokens(person["name"]) and set(content_tokens(person["name"])) <= qtokens
+    ]
+    if full:
+        longest = max(len(content_tokens(person["name"])) for person in full)
+        return [person for person in full if len(content_tokens(person["name"])) == longest]
+    found = []
+    seen = set()
+    for token in qtokens:
+        owners = [person for person in people if token in content_tokens(person["name"])]
+        if len(owners) == 1 and owners[0]["id"] not in seen:
+            found.append(owners[0])
+            seen.add(owners[0]["id"])
+    return found
+
+
+def _answer_open_onboarding(conn, role: str) -> ClubAnswer:
+    from src.ops.onboarding import list_onboardings
+
+    found = list_onboardings(conn, role)
+    if not found:
+        return ClubAnswer(
+            answer="No onboarding record is stored.",
+            insufficient_context=True,
+            lanes={"sqlite": []},
+        )
+    sources = []
+    lines = []
+    for item in found[:8]:
+        label = f"R{len(sources) + 1}"
+        sources.append(Citation(
+            label, item["person_name"], f"record:onboarding:{item['id']}",
+            record_type="onboarding", record_id=item["id"],
+        ))
+        open_items = [
+            row["title"] for row in item["checklist"] if row["status"] not in {"complete", "waived"}
+        ]
+        remaining = ", ".join(open_items) if open_items else "none"
+        lines.append(
+            f"{item['person_name']} onboarding is {item['status']}. Still open: {remaining}. [{label}]"
+        )
+    return ClubAnswer(answer=" ".join(lines), sources=sources, lanes={"sqlite": [{"type": "onboarding"}]})
 
 
 def _answer_onboarding(conn, query: str, role: str, person_id: str) -> ClubAnswer:
@@ -338,6 +714,17 @@ def _answer_onboarding(conn, query: str, role: str, person_id: str) -> ClubAnswe
     context = person_context(conn, person_id, role)
     sources = []
     lines = [f"Onboarding context for {context['person']['name']}."]
+    for assignment in context["roles"]:
+        label = f"R{len(sources) + 1}"
+        sources.append(Citation(
+            label, assignment["role_slug"], f"record:role_assignment:{assignment['id']}",
+            record_type="role_assignment", record_id=assignment["id"],
+        ))
+        ended = assignment.get("ended_on") or "still current"
+        lines.append(
+            f"Role {assignment['role_slug']} ({assignment.get('semester') or 'semester not recorded'}), "
+            f"started {assignment.get('started_on') or 'not recorded'}, ended {ended}. [{label}]"
+        )
     for doc in context["documents"][:3]:
         label = f"R{len(sources) + 1}"
         sources.append(Citation(label, doc["title"], f"record:org_document:{doc['id']}", record_type="org_document", record_id=doc["id"]))
@@ -345,16 +732,16 @@ def _answer_onboarding(conn, query: str, role: str, person_id: str) -> ClubAnswe
     for item in context["checklist"]:
         label = f"R{len(sources) + 1}"
         sources.append(Citation(label, item["title"], f"record:checklist_item:{item['id']}", record_type="checklist_item", record_id=item["id"]))
-        lines.append(f"Checklist {item['title']}: {item['status']}. [{label}]")
+        detail = (item.get("detail") or "").strip()
+        extra = f" {detail}" if detail else ""
+        lines.append(f"Checklist {item['title']}: {item['status']}.{extra} [{label}]")
     for task in context["tasks"]:
         label = f"R{len(sources) + 1}"
         sources.append(Citation(label, task["title"], f"record:task:{task['id']}", record_type="task", record_id=task["id"]))
         lines.append(
             f"Assigned work {task['title']} is {task['status']}, deadline {task.get('deadline') or 'not recorded'}. [{label}]"
         )
-    lines.append("The question was read as a question. No checklist item or task was changed.")
-    if query.strip():
-        lines.append(f"Question noted: {query.strip()[:240]}")
+    lines.append("No checklist item or task was changed.")
     return ClubAnswer(answer=" ".join(lines), sources=sources, lanes={"sqlite": [{"type": "onboarding", "id": person_id}]})
 
 
@@ -498,6 +885,131 @@ def _extractive(documents, ops_hits, stale, warnings, ops_status) -> ClubAnswer:
     )
 
 
+def _best_tasks(conn, role: str, query: str, ignore: set[str]) -> list[dict]:
+    tokens = [token for token in content_tokens(query) if token not in _GENERIC and token not in ignore]
+    scored = []
+    for task in list_tasks(conn, role):
+        title_tokens = set(content_tokens(task["title"]))
+        shared = set(tokens) & (title_tokens | set(content_tokens(task.get("description") or "")))
+        if shared:
+            scored.append((len(shared & title_tokens) * 2 + len(shared - title_tokens), task))
+    if not scored:
+        return []
+    best = max(score for score, _task in scored)
+    return [task for score, task in scored if score == best]
+
+
+def _answer_history(conn, role: str, query: str, sections: list[str], add) -> None:
+    """Stored task events and their evidence quotes. Missing quotes stay missing."""
+    tasks = _best_tasks(
+        conn,
+        role,
+        query,
+        {"history", "audit", "trail", "evidence", "timeline", "show", "task", "tasks"},
+    )
+    if not tasks:
+        sections.append("No approved task matches that history question.")
+        return
+    for task in tasks[:2]:
+        events = rows(
+            conn,
+            """
+            SELECT e.*, v.quote AS evidence_quote, v.valid AS evidence_valid
+            FROM task_events e
+            LEFT JOIN evidence v ON v.id = e.evidence_id
+            WHERE e.task_id = ?
+            ORDER BY e.created_at, e.id
+            """,
+            (task["id"],),
+        )
+        if not events:
+            sections.append(f"No history is stored for {task['title']}.")
+            continue
+        shown = events
+        for event in shown:
+            change = ""
+            if event.get("from_value") or event.get("to_value"):
+                change = f" {event.get('from_value') or 'blank'} → {event.get('to_value') or 'blank'}."
+            note = f" {event['note']}" if event.get("note") else ""
+            when = event.get("effective_on") or event["created_at"]
+            if event.get("evidence_id") and event.get("evidence_valid") and event.get("evidence_quote"):
+                evidence = f" Evidence: \"{event['evidence_quote']}\""
+            elif event.get("evidence_id"):
+                evidence = " An evidence row is linked, but it has no valid quote."
+            else:
+                evidence = " No evidence quote is stored for this event."
+            add(
+                "task_event",
+                event["id"],
+                task["title"],
+                f"{when}: {event['event_type']}{change}{note} Actor {event['actor']}.{evidence}",
+            )
+
+
+def _answer_hierarchy(conn, role: str, query: str, sections: list[str], add) -> None:
+    """Parent, child, and dependency facts for the best-matching approved task."""
+    tasks = _best_tasks(
+        conn,
+        role,
+        query,
+        {
+            "parent", "parents", "subtask", "subtasks", "child", "tasks",
+            "depends", "depend", "dependency", "dependencies",
+        },
+    )
+    if not tasks:
+        sections.append("No approved task matches that parent or dependency question.")
+        return
+    ask_parent = re.search(r"\bparents?\b", query, re.I)
+    ask_child = re.search(r"\b(subtasks?|child tasks?)\b", query, re.I)
+    ask_depend = re.search(r"\b(depends on|depend on|dependenc)", query, re.I)
+    for task in tasks:
+        if ask_parent or not (ask_child or ask_depend):
+            parent_rows = rows(conn, "SELECT id, title FROM tasks WHERE id = ?", (task.get("parent_id"),)) if task.get("parent_id") else []
+            parent_title = parent_rows[0]["title"] if parent_rows else "no parent recorded"
+            add("task", task["id"], task["title"], f"{task['title']} has parent {parent_title}.")
+            if parent_rows:
+                add("task", parent_rows[0]["id"], parent_rows[0]["title"], f"Parent task: {parent_rows[0]['title']}.")
+        if ask_child or not (ask_parent or ask_depend):
+            children = rows(
+                conn,
+                "SELECT id, title, status FROM tasks WHERE parent_id = ? ORDER BY title",
+                (task["id"],),
+            )
+            if children:
+                for child in children:
+                    add(
+                        "task",
+                        child["id"],
+                        child["title"],
+                        f"Child task: {child['title']} is {child['status'].replace('_', ' ')}.",
+                    )
+            else:
+                sections.append(f"{task['title']} has no child task recorded.")
+        if ask_depend or not (ask_parent or ask_child):
+            deps = rows(
+                conn,
+                """
+                SELECT other.id, other.title, other.status
+                FROM task_dependencies d
+                JOIN tasks other ON other.id = d.depends_on_task_id
+                WHERE d.task_id = ?
+                ORDER BY other.title
+                """,
+                (task["id"],),
+            )
+            if deps:
+                for dep in deps:
+                    add(
+                        "task",
+                        dep["id"],
+                        dep["title"],
+                        f"{task['title']} depends on {dep['title']} ({dep['status'].replace('_', ' ')}).",
+                    )
+            else:
+                sections.append(f"{task['title']} has no dependency recorded.")
+
+
 def _matching_tasks(conn, role: str, query: str) -> list[dict]:
     tokens = [token for token in content_tokens(query) if token not in _GENERIC]
     tasks = list_tasks(conn, role)
@@ -505,11 +1017,44 @@ def _matching_tasks(conn, role: str, query: str) -> list[dict]:
         return tasks
     scored = []
     for task in tasks:
-        shared = set(tokens) & set(content_tokens(f"{task['title']} {task.get('description') or ''}"))
-        if shared:
-            scored.append((len(shared), task))
-    scored.sort(key=lambda item: item[0], reverse=True)
-    return [task for score, task in scored if score >= 1][:8]
+        title_tokens = set(content_tokens(task["title"]))
+        shared = set(tokens) & (title_tokens | set(content_tokens(task.get("description") or "")))
+        if not shared:
+            continue
+        score = len(shared & title_tokens) * 2 + len(shared - title_tokens)
+        scored.append((score, len(shared), task))
+    if not scored:
+        return []
+    best = max(item[0] for item in scored)
+    best_shared = max(item[1] for item in scored if item[0] == best)
+    # One shared word is not enough when the question names several words.
+    if len(tokens) >= 2 and best_shared < 2:
+        return []
+    return [task for score, _shared, task in scored if score == best][:8]
+
+
+def _unapproved_title_note(conn, query: str) -> str | None:
+    """Say when a pending or rejected proposal matches, without treating it as a fact."""
+    tokens = [token for token in content_tokens(query) if token not in _GENERIC]
+    if len(tokens) < 2:
+        return None
+    notes = []
+    for row in rows(
+        conn,
+        """
+        SELECT status, payload_json FROM proposals
+        WHERE status IN ('pending', 'rejected', 'needs_review')
+        """,
+    ):
+        title = (loads(row["payload_json"]).get("title") or "").strip()
+        shared = set(tokens) & set(content_tokens(title))
+        if len(shared) < 2:
+            continue
+        state = str(row["status"]).replace("_", " ")
+        notes.append(f"A {state} proposal titled \"{title}\" is not an approved fact.")
+    if not notes:
+        return None
+    return " ".join(dict.fromkeys(notes))
 
 
 def _default_documents(query: str):

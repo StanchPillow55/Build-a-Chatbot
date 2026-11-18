@@ -12,9 +12,8 @@ from pathlib import Path
 import yaml
 
 from src import config
-from src.ops.extract import validate_extraction
-from src.ops.providers import OpenAICompatibleProvider, pick_json_model, transcript_prompt
-from src.ops.extract import EXTRACT_SYSTEM
+from src.ops.extract import EXTRACT_SYSTEM, transcript_prompt, validate_extraction
+from src.ops.providers import OpenAICompatibleProvider, pick_json_model
 from src.ops.util import public_error
 
 MEETINGS = (
@@ -34,25 +33,34 @@ def main() -> int:
     expected = yaml.safe_load((config.OPS_FIXTURES_DIR / "expected.yaml").read_text(encoding="utf-8"))
     out_dir = config.OPS_DIR / "smoke_output"
     out_dir.mkdir(parents=True, exist_ok=True)
+    report = out_dir / "report.md"
     lines = [f"# Extraction smoke", "", f"Model: `{model}`", ""]
     failures = []
+
+    def _say(message: str) -> None:
+        print(message, flush=True)
+
+    def _checkpoint() -> None:
+        report.write_text("\n".join(lines), encoding="utf-8")
+
     for name in MEETINGS:
         path = config.OPS_FIXTURES_DIR / "meetings" / name
         text = path.read_text(encoding="utf-8")
-        print(f"\n===== {name} ({model}) =====")
+        _say(f"\n===== {name} ({model}) =====")
         try:
             raw = provider.complete_json(EXTRACT_SYSTEM, transcript_prompt(text))
         except Exception as exc:
-            print(f"ERROR: {public_error(exc)}")
+            _say(f"ERROR: {public_error(exc)}")
             failures.append(f"{name}: model call failed")
             lines.append(f"## {name}\n\nModel call failed: {public_error(exc)}\n")
+            _checkpoint()
             continue
         drafts = validate_extraction(text, raw)
-        print("Raw keys:", sorted(raw.keys()) if isinstance(raw, dict) else type(raw))
-        print("Validated proposals:")
+        _say(f"Raw keys: {sorted(raw.keys()) if isinstance(raw, dict) else type(raw)}")
+        _say("Validated proposals:")
         for draft in drafts:
             payload = draft["payload"]
-            print(
+            _say(
                 f"  - {draft['kind']} valid={draft['valid']} flags={draft['flags']} "
                 f"title={payload.get('title')!r} owner={payload.get('owner')!r} "
                 f"deadline={payload.get('deadline')!r} status={payload.get('status')!r}"
@@ -70,18 +78,17 @@ def main() -> int:
         lines.append("")
         for rule in expected.get("meetings", {}).get(name, []):
             ok, detail = _check(drafts, rule)
-            print(("PASS " if ok else "FAIL ") + detail)
+            _say(("PASS " if ok else "FAIL ") + detail)
             if not ok:
                 failures.append(f"{name}: {detail}")
-    report = out_dir / "report.md"
-    report.write_text("\n".join(lines), encoding="utf-8")
-    print(f"\nWrote {report}")
+        _checkpoint()
+    _say(f"\nWrote {report}")
     if failures:
-        print("Invariant failures:")
+        _say("Invariant failures:")
         for item in failures:
-            print(" -", item)
+            _say(f" - {item}")
         return 1
-    print("Invariants held.")
+    _say("Invariants held.")
     return 0
 
 

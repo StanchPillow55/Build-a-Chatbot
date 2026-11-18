@@ -171,7 +171,28 @@ def record_decision(
         (applicant_id, position_id),
     )
     if existing:
-        return existing
+        new_rationale = (rationale or "").strip()
+        stored = (existing.get("rationale") or "").strip()
+        if existing["decision"] == decision and (not new_rationale or new_rationale == stored):
+            return existing
+        rationale_to_store = new_rationale or stored
+        with transaction(conn):
+            conn.execute(
+                """
+                UPDATE recruitment_decisions
+                SET decision = ?, rationale = ?, decider = ?
+                WHERE id = ?
+                """,
+                (decision, rationale_to_store, decider, existing["id"]),
+            )
+            audit(
+                conn, actor=actor, role=role, action="recruitment_decision",
+                entity_type="recruitment_decision", entity_id=existing["id"],
+                before={"decision": existing["decision"], "rationale": stored},
+                after={"decision": decision, "rationale": rationale_to_store, "decider": decider},
+                note="Human decision updated. No automated rejection and no message was sent.",
+            )
+        return one(conn, "SELECT * FROM recruitment_decisions WHERE id = ?", (existing["id"],))
     decision_id = new_id("rdec")
     with transaction(conn):
         conn.execute(

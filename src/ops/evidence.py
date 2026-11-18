@@ -87,6 +87,69 @@ def locate_quote(source: str, quote: str) -> tuple[int, int] | None:
     return start, end
 
 
+def paragraph_containing(source: str, needle: str) -> str | None:
+    """Return the non-blank line block that already contains needle.
+
+    The returned text is a slice of the source. It is not a paraphrase.
+    """
+    located = locate_quote(source, needle)
+    if not located:
+        return None
+    lines = source.splitlines(keepends=True)
+    offset = 0
+    index = None
+    for i, line in enumerate(lines):
+        next_offset = offset + len(line)
+        if offset <= located[0] < next_offset:
+            index = i
+            break
+        offset = next_offset
+    if index is None:
+        return None
+    start = index
+    while start > 0 and lines[start - 1].strip():
+        start -= 1
+    end = index
+    while end + 1 < len(lines) and lines[end + 1].strip():
+        end += 1
+    return "".join(lines[start : end + 1]).strip()
+
+
+def _fragments(quote: str) -> list[str]:
+    parts = re.split(r"\n+|(?<=[.!?])\s+", quote)
+    return [part.strip(" \t-") for part in parts if len(part.strip(" \t-")) >= 12]
+
+
+def ground_quote(source: str, explicit: str | None, *facts: str | None) -> str | None:
+    """Bind a quote to a real source paragraph.
+
+    A quote that already occurs in the source is widened to its paragraph so
+    neighboring labeled lines (title, status, owner) remain attributable.
+    A quote that stitches real sentences is widened the same way. A quote with
+    no fragment in the source is rejected and is not replaced from other
+    fields. A missing quote is recovered only from facts that are themselves
+    in the source.
+    """
+    explicit = (explicit or "").strip()
+    if explicit and locate_quote(source, explicit):
+        return paragraph_containing(source, explicit) or explicit
+    if explicit:
+        found = [fragment for fragment in _fragments(explicit) if locate_quote(source, fragment)]
+        if not found:
+            return None
+        return paragraph_containing(source, max(found, key=len))
+    usable = []
+    for fact in facts:
+        fact = (fact or "").strip()
+        if len(fact) < 12:
+            continue
+        if locate_quote(source, fact):
+            usable.append(fact)
+    if not usable:
+        return None
+    return paragraph_containing(source, max(usable, key=len))
+
+
 def is_blank_owner(value: str | None) -> bool:
     return (value or "").strip().lower() in NONE_WORDS
 

@@ -14,6 +14,17 @@ st.title("Teams")
 st.caption("Objectives and task records. Artifact links are records, not live edits.")
 
 conn = database()
+notice = st.session_state.pop("team_notice", None)
+if notice:
+    st.success(notice)
+
+
+def _refresh(message: str) -> None:
+    st.session_state["team_notice"] = message
+    conn.close()
+    st.rerun()
+
+
 teams = rows(conn, "SELECT id, name FROM teams ORDER BY name")
 if not teams:
     st.info("No teams yet. Load the demo from Admin/Settings.")
@@ -103,7 +114,7 @@ if save:
         ),
     )
     if result:
-        st.success(f"Recorded {result['ref']}. No external document was edited.")
+        _refresh(f"Recorded {result['ref']}. No external document was edited.")
 
 with st.form("objective"):
     objective = st.text_input("Objective")
@@ -116,7 +127,7 @@ if add:
         lambda: add_objective(conn, team_id=team_id, title=objective, detail=detail, semester=semester, actor=reviewer(), role=role()),
     )
     if result:
-        st.success("Objective saved.")
+        _refresh("Objective saved.")
 
 with st.form("person"):
     st.caption("Directory entry. This does not grant a demo role.")
@@ -134,5 +145,5 @@ if add_person:
         ),
     )
     if result:
-        st.success(f"Directory has {result['name']}.")
+        _refresh(f"Directory has {result['name']}.")
 conn.close()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Protocol
 
 from openai import OpenAI
@@ -51,6 +52,11 @@ def parse_json_object(text: str) -> dict:
     return data
 
 
+def _transient(exc: Exception) -> bool:
+    name = type(exc).__name__.lower()
+    return any(token in name for token in ("connection", "timeout", "connect"))
+
+
 def openai_client() -> OpenAI:
     kwargs: dict = {"api_key": config.OPENAI_API_KEY or "ollama"}
     if config.OPENAI_BASE_URL:
@@ -76,6 +82,7 @@ class OpenAICompatibleProvider:
         kwargs = {
             "model": self.model,
             "temperature": 0,
+            "timeout": 180,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -83,25 +90,27 @@ class OpenAICompatibleProvider:
         }
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
-        try:
-            completion = self.client.chat.completions.create(**kwargs)
-        except Exception as exc:
-            if json_mode:
-                kwargs.pop("response_format", None)
+        modes = (True, False) if json_mode else (False,)
+        last_error: Exception | None = None
+        for use_json in modes:
+            call_kwargs = dict(kwargs)
+            if not use_json:
+                call_kwargs.pop("response_format", None)
+            for attempt in range(3):
                 try:
-                    completion = self.client.chat.completions.create(**kwargs)
-                except Exception as inner:
-                    raise ExtractionError(
-                        f"Local model '{self.model}' did not respond ({type(inner).__name__}). "
-                        "No proposals were stored."
-                    ) from None
-            else:
-                raise ExtractionError(
-                    f"Local model '{self.model}' did not respond ({type(exc).__name__}). "
-                    "Nothing was sent."
-                ) from None
-        content = completion.choices[0].message.content or ""
-        return content
+                    completion = self.client.chat.completions.create(**call_kwargs)
+                    return completion.choices[0].message.content or ""
+                except Exception as exc:
+                    last_error = exc
+                    if _transient(exc) and attempt < 2:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    break
+        name = type(last_error).__name__ if last_error else "Error"
+        raise ExtractionError(
+            f"Local model '{self.model}' did not respond ({name}). "
+            "No proposals were stored."
+        ) from None
 
 
 class MockProvider:

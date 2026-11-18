@@ -31,6 +31,17 @@ st.caption(
 st.caption("A local election entry is an auditable note, not a production-secure vote.")
 
 conn = database()
+notice = st.session_state.pop("recruit_notice", None)
+if notice:
+    st.success(notice)
+
+
+def _refresh(message: str) -> None:
+    st.session_state["recruit_notice"] = message
+    conn.close()
+    st.rerun()
+
+
 try:
     positions = list_positions(conn, role())
 except Exception as exc:
@@ -56,8 +67,7 @@ if save and title.strip():
         ),
     )
     if result:
-        st.success(f"Position {result['title']} is open.")
-        positions = list_positions(conn, role())
+        _refresh(f"Position {result['title']} is open.")
 
 if not positions:
     st.info("No positions yet.")
@@ -89,10 +99,12 @@ with st.form("applicant"):
 if add and name.strip():
     result = run("Adding applicant...", lambda: add_applicant(conn, position_id=position_id, name=name, email=email or None, actor=reviewer(), role=role()))
     if result:
-        st.success(f"{result['name']} is {result['completeness']}. Missing: {result.get('missing_items') or 'nothing'}.")
+        _refresh(f"{result['name']} is {result['completeness']}. Missing: {result.get('missing_items') or 'nothing'}.")
 
 if applicants:
     applicant_id = st.selectbox("Applicant", [item["id"] for item in applicants], format_func=lambda value: next(item["name"] for item in applicants if item["id"] == value))
+    current_applicant = next(item for item in applicants if item["id"] == applicant_id)
+    stored_decision = current_applicant["decisions"][0] if current_applicant.get("decisions") else None
     resume = st.file_uploader("Resume (txt or md)", type=["txt", "md"])
     if resume is not None and st.button("Store resume"):
         result = run(
@@ -100,15 +112,27 @@ if applicants:
             lambda: store_resume(conn, applicant_id, resume.name, resume.getvalue(), actor=reviewer(), role=role(), upload_dir=config.OPS_UPLOAD_DIR),
         )
         if result:
-            st.success(f"Completeness is now {result['completeness']}.")
-    eligibility = st.selectbox("Eligibility", ["not_reviewed", "eligible", "ineligible"])
+            _refresh(f"Completeness is now {result['completeness']}.")
+    eligibility_options = ["not_reviewed", "eligible", "ineligible"]
+    eligibility_key = f"eligibility-{applicant_id}"
+    if eligibility_key not in st.session_state:
+        stored_eligibility = current_applicant.get("eligibility") or "not_reviewed"
+        st.session_state[eligibility_key] = stored_eligibility if stored_eligibility in eligibility_options else "not_reviewed"
+    eligibility = st.selectbox("Eligibility", eligibility_options, key=eligibility_key)
     if st.button("Save eligibility"):
-        run("Saving eligibility...", lambda: set_eligibility(conn, applicant_id, eligibility, actor=reviewer(), role=role()))
-        st.success("Eligibility saved. This is not a hiring decision.")
-    scheduling = st.selectbox("Scheduling", ["not_scheduled", "scheduled", "complete"])
+        saved = run("Saving eligibility...", lambda: set_eligibility(conn, applicant_id, eligibility, actor=reviewer(), role=role()))
+        if saved:
+            _refresh("Eligibility saved. This is not a hiring decision.")
+    scheduling_options = ["not_scheduled", "scheduled", "complete"]
+    scheduling_key = f"scheduling-{applicant_id}"
+    if scheduling_key not in st.session_state:
+        stored_scheduling = current_applicant.get("scheduling_status") or "not_scheduled"
+        st.session_state[scheduling_key] = stored_scheduling if stored_scheduling in scheduling_options else "not_scheduled"
+    scheduling = st.selectbox("Scheduling", scheduling_options, key=scheduling_key)
     if st.button("Save scheduling"):
-        run("Saving scheduling...", lambda: set_scheduling(conn, applicant_id, scheduling, actor=reviewer(), role=role()))
-        st.success("Scheduling saved. This is not a hiring decision.")
+        saved = run("Saving scheduling...", lambda: set_scheduling(conn, applicant_id, scheduling, actor=reviewer(), role=role()))
+        if saved:
+            _refresh("Scheduling saved. This is not a hiring decision.")
     with st.form("interview"):
         interviewer = st.text_input("Interviewer", value=reviewer())
         when = st.text_input("Interview date")
@@ -127,9 +151,22 @@ if applicants:
             ),
         )
         if result:
-            st.success("Interview stored. It was not scored into a ranking.")
-    decision = st.selectbox("Human decision", ["pending", "selected", "not_selected"])
-    rationale = st.text_input("Decision rationale")
+            _refresh("Interview stored. It was not scored into a ranking.")
+    decision_options = ["pending", "selected", "not_selected"]
+    decision_key = f"decision-{applicant_id}"
+    rationale_key = f"rationale-{applicant_id}"
+    if decision_key not in st.session_state:
+        stored_value = stored_decision["decision"] if stored_decision else "pending"
+        st.session_state[decision_key] = stored_value if stored_value in decision_options else "pending"
+    if rationale_key not in st.session_state:
+        st.session_state[rationale_key] = (stored_decision.get("rationale") or "") if stored_decision else ""
+    decision = st.selectbox("Human decision", decision_options, key=decision_key)
+    rationale = st.text_input("Decision rationale", key=rationale_key)
+    if stored_decision:
+        st.caption(
+            f"Stored decision: {stored_decision['decision']} by {stored_decision.get('decider') or '—'}. "
+            "The form opens on that decision. A blank rationale does not erase the stored reason."
+        )
     if st.button("Record human decision"):
         result = run(
             "Recording decision...",
@@ -139,7 +176,7 @@ if applicants:
             ),
         )
         if result:
-            st.success(f"Recorded {result['decision']} by {result['decider']}. No message was sent.")
+            _refresh(f"Recorded {result['decision']} by {result['decider']}. No message was sent.")
     if st.button("Draft notification"):
         draft = run("Drafting notification...", lambda: draft_notification(conn, applicant_id, actor=reviewer(), role=role()))
         if draft:
@@ -169,7 +206,7 @@ if save_election and candidate.strip():
         ),
     )
     if result:
-        st.success("Stored as a local audit record. It did not decide an election.")
+        _refresh("Stored as a local audit record. It did not decide an election.")
 elections = rows(conn, "SELECT * FROM elections ORDER BY created_at DESC")
 if elections:
     st.dataframe(elections, hide_index=True)

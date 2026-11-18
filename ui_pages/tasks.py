@@ -13,6 +13,17 @@ st.title("Tasks")
 st.caption("Looking for an owner → Assigned → In Progress → Complete. A blocker is separate from status.")
 
 conn = database()
+notice = st.session_state.pop("task_notice", None)
+if notice:
+    st.success(notice)
+
+
+def _refresh(message: str) -> None:
+    st.session_state["task_notice"] = message
+    conn.close()
+    st.rerun()
+
+
 try:
     people = rows(conn, "SELECT id, name FROM people ORDER BY name")
     teams = rows(conn, "SELECT id, name FROM teams ORDER BY name")
@@ -146,25 +157,28 @@ if tasks:
     if audits:
         with st.expander("Audit trail"):
             st.dataframe(audits, hide_index=True)
-    with st.form("edit_task"):
-        title = st.text_input("Title", value=detail["title"])
-        description = st.text_area("Description", value=detail.get("description") or "")
-        deadline = st.text_input("Deadline (YYYY-MM-DD or blank)", value=detail.get("deadline") or "")
-        start = st.text_input("Start date (only if you know it)", value=detail.get("start_date") or "")
-        priority = st.selectbox("Priority", ["", "low", "medium", "high"], index=["", "low", "medium", "high"].index(detail.get("priority") or ""))
-        assignee_ids = [""] + [person["id"] for person in people]
-
     def _person_label(person_id: str) -> str:
         if not person_id:
             return "(none)"
         return next(person["name"] for person in people if person["id"] == person_id)
 
-    assignee = st.selectbox(
-        "Assignee",
-        assignee_ids,
-        index=assignee_ids.index(detail.get("assignee_id") or ""),
-        format_func=_person_label,
-    )
+    assignee_ids = [""] + [person["id"] for person in people]
+    with st.form("edit_task"):
+        title = st.text_input("Title", value=detail["title"])
+        description = st.text_area("Description", value=detail.get("description") or "")
+        deadline = st.text_input("Deadline (YYYY-MM-DD or blank)", value=detail.get("deadline") or "")
+        start = st.text_input("Start date (only if you know it)", value=detail.get("start_date") or "")
+        priority = st.selectbox(
+            "Priority",
+            ["", "low", "medium", "high"],
+            index=["", "low", "medium", "high"].index(detail.get("priority") or ""),
+        )
+        assignee = st.selectbox(
+            "Assignee",
+            assignee_ids,
+            index=assignee_ids.index(detail.get("assignee_id") or ""),
+            format_func=_person_label,
+        )
         new_status = st.selectbox("Status", list(STATUSES), index=list(STATUSES).index(detail["status"]))
         blocked = st.checkbox("Blocker", value=bool(detail["blocker"]))
         blocker_note = st.text_input("Blocker note", value=detail.get("blocker_note") or "")
@@ -192,7 +206,7 @@ if tasks:
             ),
         )
         if result:
-            st.success("Saved. The history has a new event.")
+            _refresh("Saved. The history has a new event.")
 
 st.subheader("Create a manual task")
 with st.form("new_task"):
@@ -219,7 +233,7 @@ if create:
             ),
         )
         if result:
-            st.success(f"Created {result['id']} as {result['support']}.")
+            _refresh(f"Created {result['id']} as {result['support']}.")
 
 if tasks and st.button("Advance selected task one step"):
     if not tasks:
@@ -240,5 +254,5 @@ if tasks and st.button("Advance selected task one step"):
                 ),
             )
             if result:
-                st.success(f"Status is now {result['status']}.")
+                _refresh(f"Status is now {result['status']}.")
 conn.close()

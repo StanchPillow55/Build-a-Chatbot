@@ -152,6 +152,9 @@ def add_artifact(
             after={"title": title, "ref": ref, "kind": kind},
             note="Recorded link only. No live document was edited.",
         )
+        from src.ops.sync import enqueue_entity
+
+        enqueue_entity(conn, "artifact", artifact_id)
     return one(conn, "SELECT * FROM artifacts WHERE id = ?", (artifact_id,))
 
 

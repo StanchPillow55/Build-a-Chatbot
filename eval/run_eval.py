@@ -94,6 +94,7 @@ def main() -> int:
     retrieval_total = 0
     refusal_hits = 0
     refusal_total = 0
+    errors = 0
 
     for q in questions:
         qid = q.get("id", "?")
@@ -116,6 +117,7 @@ def main() -> int:
         print(f"Question:            {question}")
 
         if err:
+            errors += 1
             print(f"ERROR:               {err}")
             print(f"Latency:             {latency:.2f}s")
             continue
@@ -164,6 +166,13 @@ def main() -> int:
             f"unanswerable questions were correctly refused."
         )
     print("  (Human review required for semantic answer correctness.)")
+    if errors:
+        print(f"  Errors:            {errors} question(s) did not reach the model.")
+        return 1
+    if retrieval_total and retrieval_hits != retrieval_total:
+        return 1
+    if refusal_total and refusal_hits != refusal_total:
+        return 1
     return 0
 
 

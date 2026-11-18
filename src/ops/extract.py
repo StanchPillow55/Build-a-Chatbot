@@ -14,7 +14,9 @@ from src.ops.db import transaction
 from src.ops.errors import ExtractionError, ValidationError
 from src.ops.evidence import (
     clean_owner,
+    ground_quote,
     locate_quote,
+    paragraph_containing,
     parse_meeting_date,
     resolve_deadline,
 )
@@ -58,7 +60,9 @@ EXTRACT_SYSTEM = (
     "deadline, status, progress, blocker, blocker_note, depends_on, "
     "contributors, quote}. questions are {text, quote}. follow_ups and "
     "commitments are {contact, owner, expected_response, next_action, due, "
-    "waiting_on, quote, text}."
+    "waiting_on, quote, text}. quote must be the exact source lines that "
+    "support the object. Copy them. Use null for quote only when you cannot "
+    "copy a span that appears in the transcript."
 )
 
 
@@ -182,7 +186,13 @@ def validate_extraction(source: str, payload: dict) -> list[dict]:
         if not isinstance(person, dict):
             continue
         name = _as_str(person.get("name"))
+        if not name:
+            continue
         quote = _as_str(person.get("quote")) or ""
+        if not quote or locate_quote(source, quote) is None:
+            recovered = paragraph_containing(source, name)
+            if recovered:
+                quote = recovered
         flags: list[str] = []
         valid = locate_quote(source, quote) is not None and bool(name) and name.lower() in quote.lower()
         if not valid:
@@ -204,26 +214,36 @@ def validate_extraction(source: str, payload: dict) -> list[dict]:
     for item in _as_list(payload.get("decisions")):
         if not isinstance(item, dict):
             continue
+        if not _as_str(item.get("text")) and not _as_str(item.get("quote")):
+            continue
         drafts.append(_text_item("decision", source, item, "text"))
 
     for item in _as_list(payload.get("questions")):
         if not isinstance(item, dict):
+            continue
+        if not _as_str(item.get("text")) and not _as_str(item.get("quote")):
             continue
         drafts.append(_text_item("question", source, item, "text"))
 
     for item in _as_list(payload.get("tasks")):
         if not isinstance(item, dict):
             continue
+        if not _as_str(item.get("title")):
+            continue
         drafts.append(_task_item("task_create", source, item, meeting_day))
 
     for item in _as_list(payload.get("updates")):
         if not isinstance(item, dict):
+            continue
+        if not _update_has_change(item):
             continue
         drafts.append(_task_item("task_update", source, item, meeting_day))
 
     for key, kind in (("follow_ups", "follow_up"), ("commitments", "commitment")):
         for item in _as_list(payload.get(key)):
             if not isinstance(item, dict):
+                continue
+            if not _commitment_has_substance(item):
                 continue
             drafts.append(_commitment_item(kind, source, item, meeting_day))
 
@@ -339,8 +359,9 @@ def _blocking(flags: list[str]) -> bool:
 
 
 def _text_item(kind: str, source: str, item: dict, text_key: str) -> dict:
-    quote = _as_str(item.get("quote")) or ""
     text = _as_str(item.get(text_key)) or ""
+    rationale = _as_str(item.get("rationale")) if kind == "decision" else None
+    quote = ground_quote(source, _as_str(item.get("quote")), text, rationale) or ""
     flags: list[str] = []
     located = locate_quote(source, quote)
     if not located or not text or text.lower() not in quote.lower():
@@ -350,7 +371,7 @@ def _text_item(kind: str, source: str, item: dict, text_key: str) -> dict:
     payload = {"text": text, "title": text}
     if kind == "decision":
         rationale = _as_str(item.get("rationale"))
-        if rationale and rationale.lower() not in (quote or source).lower():
+        if rationale and rationale.lower() not in quote.lower():
             rationale = None
             flags.append("unsupported_rationale")
         payload["rationale"] = rationale
@@ -358,11 +379,21 @@ def _text_item(kind: str, source: str, item: dict, text_key: str) -> dict:
 
 
 def _task_item(kind: str, source: str, item: dict, meeting_day: date | None) -> dict:
-    quote = _as_str(item.get("quote")) or ""
     if kind == "task_update":
         title = _as_str(item.get("task_hint") or item.get("title")) or ""
     else:
         title = _as_str(item.get("title")) or ""
+    description = _as_str(item.get("description") or item.get("progress"))
+    deliverable_facts = [_as_str(name) for name in _as_list(item.get("deliverables"))]
+    blocker_fact = item.get("blocker") if isinstance(item.get("blocker"), str) else _as_str(item.get("blocker_note"))
+    quote = ground_quote(
+        source,
+        _as_str(item.get("quote")),
+        title,
+        description,
+        blocker_fact,
+        *deliverable_facts,
+    ) or ""
     flags: list[str] = []
     located = locate_quote(source, quote)
     if not located or not title or title.lower() not in quote.lower():
@@ -441,7 +472,15 @@ def _task_item(kind: str, source: str, item: dict, meeting_day: date | None) -> 
 
 
 def _commitment_item(kind: str, source: str, item: dict, meeting_day: date | None) -> dict:
-    quote = _as_str(item.get("quote")) or ""
+    text = _as_str(item.get("text"))
+    quote = ground_quote(
+        source,
+        _as_str(item.get("quote")),
+        text,
+        _as_str(item.get("contact")),
+        _as_str(item.get("next_action")),
+        _as_str(item.get("expected_response")),
+    ) or ""
     flags: list[str] = []
     located = locate_quote(source, quote)
     contact = _as_str(item.get("contact"))
@@ -469,6 +508,36 @@ def _commitment_item(kind: str, source: str, item: dict, meeting_day: date | Non
     if due_support == "inferred":
         draft["support"] = "inferred"
     return draft
+
+
+def _update_has_change(item: dict) -> bool:
+    if any(
+        _as_str(item.get(key))
+        for key in ("owner", "deadline", "status", "progress", "depends_on", "blocker_note")
+    ):
+        return True
+    blocker = item.get("blocker")
+    if blocker is None or blocker is False:
+        return False
+    if isinstance(blocker, str) and blocker.strip().lower() in {"", "false", "no", "none"}:
+        return False
+    return bool(blocker)
+
+
+def _commitment_has_substance(item: dict) -> bool:
+    return any(
+        _as_str(item.get(key))
+        for key in (
+            "contact",
+            "text",
+            "owner",
+            "expected_response",
+            "next_action",
+            "due",
+            "waiting_on",
+            "quote",
+        )
+    )
 
 
 def _keep_if_in_quote(value, quote: str) -> str | None:
@@ -539,6 +608,8 @@ def _as_list(value) -> list:
         return []
     if isinstance(value, list):
         return value
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
     return []
 
 
