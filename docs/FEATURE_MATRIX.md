@@ -1,6 +1,6 @@
 # Feature matrix
 
-Status is what the code, `pytest` (45 passed), and the browser walk show. "Rendered" means the page loaded with seeded data. It does not mean every control was used.
+Status is what the code, `pytest`, and the browser walk show. "Rendered" means the page loaded with seeded data. It does not mean every control was used.
 
 | Requirement | Implementation | Status | Tests | Browser | Limitation |
 |---|---|---|---|---|---|

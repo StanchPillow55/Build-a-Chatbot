@@ -4,7 +4,8 @@ What's left to finish and demo this one-week consulting prototype. Everything in
 the "Already done" section is scaffolded and verified; the open items mostly need
 an OpenAI API key, the real corpus, and human judgment.
 
-Scope reminder: this is Proposal A. Do **not** start building Proposal B
+The operations pages in `src/ops/` were added later as a local demo; see
+`docs/GOAL_PLAN.md`. Otherwise, do **not** start building Proposal B
 features (auth, Drive sync, website integration, Docker, CI/CD, multi-provider,
 OCR, PPTX/XLSX, agent frameworks) here.
 
@@ -20,7 +21,7 @@ OCR, PPTX/XLSX, agent frameworks) here.
   *(Used `llama3.2` + `nomic-embed-text` under Ollama as last-resort unblock;
   target remains OpenAI `gpt-4o-mini` / `gpt-6-luna` + `text-embedding-3-small`.)*
 
-## Verify the live pipeline (not yet run — no key in init environment)
+## Verify the live pipeline (run with local Ollama models)
 
 - [x] `python -m src.ingest --input-dir data/sample` → confirm embed + index build.
 - [x] `streamlit run app.py` → ask a sample question, confirm a grounded answer,
@@ -81,7 +82,7 @@ OCR, PPTX/XLSX, agent frameworks) here.
 - [x] Make the initial commit (source + sample data + README + TODO). Confirm
       `.env`, `index/`, `.venv/`, `__pycache__/` stay untracked and that
       `data/raw/.gitignore` is tracked while `data/raw/*` contents are not.
-- [ ] Push to the agreed GitHub repo on a branch. *(Deferred — not requested in this pass.)*
+- [x] Push to the agreed GitHub repo.
 
 ## Deliverables to capture for Proposal B (reusable outputs)
 

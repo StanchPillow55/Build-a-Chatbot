@@ -39,7 +39,7 @@ Migrations live in `src/ops/migrations.py`. Core tables include `people`, `teams
 
 ## Retrieval
 
-Current owner, deadline, status, counts, and open commitments are SQL. A question that asks together for workshop status, pending commitments, responsibilities, and prior decisions is also SQL. `src/ops/chat.py` chooses that path before any vector query. Role and policy questions read approved `org_documents`. Other narrative questions can use the document retriever and `aiml_ops`. `INDEX_DIR` is shared by every process, including one started with a different `OPS_DB_PATH`. Exact answers still read that process's SQLite file.
+Current owner, deadline, status, counts, and open commitments are SQL. A question that asks together for workshop status, pending commitments, responsibilities, and prior decisions is also SQL. `src/ops/chat.py` chooses that path before any vector query. Role and policy questions read approved `org_documents`. Other narrative questions can use the document retriever and `aiml_ops`. The document index is always `index/`. The default database keeps its `aiml_ops` collection there too; a database set with `OPS_DB_PATH` keeps it in `<database file>.index` beside it.
 
 `split_fresh` drops operational chunks whose embedded text does not match the current SQLite render, so a failed or stale index is not offered as the current status.
 
