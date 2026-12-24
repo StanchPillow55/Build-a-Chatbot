@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from src.ops.sync import openai_embedder, process_sync
 
-        summary = process_sync(conn, openai_embedder, config.INDEX_DIR)
+        summary = process_sync(conn, openai_embedder, config.OPS_INDEX_DIR)
         print(f"Ops index sync: {summary}")
     except Exception as exc:
         print(f"Ops index sync left pending: {public_error(exc)}")

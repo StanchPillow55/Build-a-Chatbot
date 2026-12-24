@@ -1236,3 +1236,24 @@ def test_wipe_persists_schema(conn):
     assert "tasks" in table_names(conn)
     migrate(conn)
     assert [row["version"] for row in rows(conn, "SELECT version FROM schema_migrations ORDER BY version")] == [1, 2]
+
+
+def test_each_database_gets_its_own_ops_index(tmp_path):
+    assert config.ops_index_dir(config.OPS_DIR / "club.sqlite") == config.INDEX_DIR
+    first = config.ops_index_dir(tmp_path / "a.sqlite")
+    second = config.ops_index_dir(tmp_path / "b.sqlite")
+    assert len({first, second, config.INDEX_DIR}) == 3
+
+
+@pytest.mark.parametrize("role", ["public", "officer", "admin"])
+@pytest.mark.parametrize("page", sorted(p.name for p in Path("ui_pages").glob("*.py")))
+def test_every_page_renders_with_the_demo_story(page, role, db_path, conn, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    run_story(conn)
+    monkeypatch.setattr(config, "OPS_DB_PATH", db_path)
+    app = AppTest.from_file(str(Path("ui_pages", page).resolve()), default_timeout=30)
+    app.session_state["demo_role"] = role
+    app.run()
+    assert not app.exception
+    assert app.title

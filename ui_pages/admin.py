@@ -65,11 +65,11 @@ if not queued:
 else:
     st.dataframe(queued, hide_index=True)
 if st.button("Retry index sync", disabled=role() != "admin"):
-    result = run("Syncing...", lambda: process_sync(conn, openai_embedder, config.INDEX_DIR))
+    result = run("Syncing...", lambda: process_sync(conn, openai_embedder, config.OPS_INDEX_DIR))
     if result:
         st.success(f"Synced {result['synced']}. Failed {result['failed']}.")
 if st.button("Rebuild ops index from SQLite", disabled=role() != "admin"):
-    result = run("Rebuilding aiml_ops...", lambda: rebuild_ops_from_sqlite(conn, openai_embedder, config.INDEX_DIR))
+    result = run("Rebuilding aiml_ops...", lambda: rebuild_ops_from_sqlite(conn, openai_embedder, config.OPS_INDEX_DIR))
     if result:
         st.success(f"Rebuilt {result['upserted']} chunks in {result['collection']}. Left {result['document_collection_untouched']} alone.")
 

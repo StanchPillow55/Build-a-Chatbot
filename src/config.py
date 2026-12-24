@@ -73,6 +73,17 @@ OPS_DIR: Path = PROJECT_ROOT / "data" / "ops"
 OPS_DB_PATH: Path = Path(
     os.getenv("OPS_DB_PATH", "") or (OPS_DIR / "club.sqlite")
 )
+
+# Approved-record chunks belong to one database. A database chosen with
+# OPS_DB_PATH gets its own index beside it, so two databases never read or
+# rebuild each other's chunks. The document index is always INDEX_DIR.
+def ops_index_dir(db_path: Path) -> Path:
+    if db_path.resolve() == (OPS_DIR / "club.sqlite").resolve():
+        return INDEX_DIR
+    return db_path.with_name(f"{db_path.name}.index")
+
+
+OPS_INDEX_DIR: Path = ops_index_dir(OPS_DB_PATH)
 OPS_FIXTURES_DIR: Path = OPS_DIR / "fixtures"
 OPS_UPLOAD_DIR: Path = OPS_DIR / "uploads"
 
