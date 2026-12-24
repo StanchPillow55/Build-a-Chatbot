@@ -1,5 +1,12 @@
 # Secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+private_keys.json
+credentials.json
+service-account.json
 
 # Derived data (regenerable Chroma index)
 index/
@@ -13,7 +20,9 @@ data/ops/smoke_output/
 
 # Python
 __pycache__/
+.pytest_cache/
 *.pyc
 
 # Virtual environment
 .venv/
+venv/
