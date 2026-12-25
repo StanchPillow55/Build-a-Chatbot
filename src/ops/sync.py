@@ -153,7 +153,7 @@ def process_sync(
     max_attempts: int = 5,
 ) -> dict:
     """Upsert or delete queued ops chunks. Failures stay in SQLite as failed."""
-    path = Path(chroma_path) if chroma_path is not None else config.INDEX_DIR
+    path = Path(chroma_path) if chroma_path is not None else config.OPS_INDEX_DIR
     path.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(path))
     _guard_collection_name()
@@ -216,7 +216,7 @@ def process_sync(
 
 def rebuild_ops_from_sqlite(conn: sqlite3.Connection, embedder, chroma_path: Path | None = None) -> dict:
     """Replace aiml_ops from SQLite. Does not open the document collection for deletion."""
-    path = Path(chroma_path) if chroma_path is not None else config.INDEX_DIR
+    path = Path(chroma_path) if chroma_path is not None else config.OPS_INDEX_DIR
     path.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(path))
     _guard_collection_name()
@@ -287,7 +287,7 @@ def rebuild_ops_from_sqlite(conn: sqlite3.Connection, embedder, chroma_path: Pat
 
 def query_ops(embedding: list[float], chroma_path: Path | None = None, k: int = 4) -> tuple[list[dict], str]:
     """Return ops hits and a status of ok or missing. Distances stay in this lane."""
-    path = Path(chroma_path) if chroma_path is not None else config.INDEX_DIR
+    path = Path(chroma_path) if chroma_path is not None else config.OPS_INDEX_DIR
     if not path.exists():
         return [], "missing"
     client = chromadb.PersistentClient(path=str(path))

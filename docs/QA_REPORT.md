@@ -1,6 +1,6 @@
 # QA report
 
-Updated from commands run in this working tree.
+A log of checks made on 16 and 17 November 2026, updated on 24 December 2026 for the test count and the index fix.
 
 ## Automated tests
 
@@ -10,7 +10,7 @@ Command:
 .venv/bin/python -m pytest tests -q --tb=line
 ```
 
-Latest result: **44 passed**, 14 deprecation warnings from dependencies, 0 failed, in 3.06s.
+Latest result, 2026-12-24: **76 passed**, 0 failed. 30 of these check that each page renders for three demo roles.
 
 Covered areas include migrations, week-1 owner and deadline refusal, fabricated quotes, null-quote recovery, week-2 owner/deadline/blocker grounding, the demo story and idempotency, duplicate approval, team write boundaries, recruitment visibility, role versions, exact chat facts, dashboard records, timeline dates, in-app reminders, malformed JSON, rejected proposals, sync failure, rebuild scope, missing ops collection, adapter contracts, and document ingest leaving `aiml_ops` in place.
 
@@ -96,7 +96,7 @@ One Admin session, without a restart, walked Meetings, Tasks, Teams, Follow-ups,
 ## Known defects
 
 - Demo roles are not authentication. The UI says so. Do not describe them as access control for a deployed site.
-- `INDEX_DIR` is not set by `OPS_DB_PATH`. A second database can still retrieve approved operational chunks written by the first. Exact answers use the database for that process. The isolated briefing and the meeting-place citation did not depend on the other database's operational chunks.
+- Fixed 2026-12-24: a second database set with `OPS_DB_PATH` shared the first one's operations index. Each database now has its own.
 
 ## External blockers
 

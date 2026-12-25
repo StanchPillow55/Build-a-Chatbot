@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
+from src import config
 from src.ops.db import connect, migrate
+
+
+@pytest.fixture(autouse=True)
+def isolated_files(tmp_path: Path, monkeypatch):
+    """Keep uploads and index writes out of the project folder."""
+    monkeypatch.setattr(config, "OPS_UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(config, "OPS_INDEX_DIR", tmp_path / "ops-index")
 
 
 @pytest.fixture

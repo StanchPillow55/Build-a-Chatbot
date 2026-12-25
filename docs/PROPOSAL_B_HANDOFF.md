@@ -75,8 +75,7 @@ Current behavior (see `src/rag.py`):
 
 ## Provider / ops note for Proposal B
 
-Proposal A exhausted local OpenAI key sources (sibling project `.env` files,
-Codex OAuth). Until billing is funded, demos can use Ollama via
+Proposal A had no funded OpenAI key. Until billing is funded, demos can use Ollama via
 `OPENAI_BASE_URL` without code changes. Proposal B should assume a **funded**
 OpenAI (or other) account rather than relying on this temporary path.
 

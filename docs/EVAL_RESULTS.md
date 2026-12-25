@@ -13,9 +13,7 @@ Paste harness summary lines below after each run. Semantic correctness is
 
 ## Provider note (this run)
 
-No funded OpenAI API key was available locally (Algoverse `sk-proj` authenticates
-but has zero credits; other sibling keys invalid; Codex OAuth hits the same
-billing/quota wall). This recorded run used the **OpenAI Python SDK** against a
+No funded OpenAI API key was available. This recorded run used the **OpenAI Python SDK** against a
 **local Ollama** OpenAI-compatible endpoint (`OPENAI_BASE_URL=http://localhost:11434/v1`,
 `OPENAI_CHAT_MODEL=llama3.2`, `OPENAI_EMBEDDING_MODEL=nomic-embed-text`). Locked
 stack and code path are unchanged — restore a funded OpenAI key by removing
